@@ -8,13 +8,17 @@ For now, consider this a personal Rust playground.
 
 ## Tools
 
-### `fastqc-rs` (incomplete)
+### `fastqc-rs`
 
-An experimental, incomplete Rust port of FastQC 0.12.1. It currently writes
-only the Basic Statistics section to stdout for a single uncompressed FASTQ
-file. It is **not a replacement for FastQC**: all other analysis modules,
-compressed and alignment inputs, full reports, and most options are missing.
-Use `fastqc-rs --help` for the supported interface.
+A text-only Rust port of FastQC 0.12.1's default analysis modules. It accepts
+FASTQ (plain, gzip or bzip2), SAM and BAM, and writes `fastqc_data.txt` and
+`summary.txt` under `<input>_fastqc/`. `--stdout` emits the data report for
+one input group; `stdin:name.fastq` reads FASTQ from standard input.
+
+HTML, plots, ZIP archives, FAST5 and k-mer analysis are not supported. Archive
+flags (`--extract`, `--noextract`, `--delete`) are accepted but have no effect.
+The parser requires ASCII sequence and quality fields. Use `fastqc-rs --help`
+for supported options.
 
 This crate is **GPL-3.0-or-later**; see [`crates/fastqc-rs/NOTICE.md`](crates/fastqc-rs/NOTICE.md).
 

@@ -1,0 +1,12 @@
+@instrument:1:flow:1:1101:10:20
+ACGTACGTACGTACGTACGTACGT
++
+IIIIIIIIIIIIIIIIIIIIIIII
+@instrument:1:flow:1:1102:10:21
+AAAAGATCGGAAGAGTTTTTTTTT
++
+########################
+@instrument:1:flow:1:1101:10:22
+ACGTNNNNACGTRYSWACGTACGT
++
+????????????????????????

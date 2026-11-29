@@ -1,0 +1,11 @@
+PASS	Basic Statistics	reference.fastq
+PASS	Per base sequence quality	reference.fastq
+FAIL	Per tile sequence quality	reference.fastq
+FAIL	Per sequence quality scores	reference.fastq
+FAIL	Per base sequence content	reference.fastq
+FAIL	Per sequence GC content	reference.fastq
+FAIL	Per base N content	reference.fastq
+PASS	Sequence Length Distribution	reference.fastq
+PASS	Sequence Duplication Levels	reference.fastq
+FAIL	Overrepresented sequences	reference.fastq
+FAIL	Adapter Content	reference.fastq

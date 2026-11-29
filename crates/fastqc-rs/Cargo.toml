@@ -8,3 +8,5 @@ license = "GPL-3.0-or-later"
 description = "Experimental Rust implementation of FastQC statistics"
 
 [dependencies]
+flate2 = "1"
+bzip2 = "0.5"

@@ -1,6 +1,21 @@
-//! An incomplete implementation of FastQC 0.12.1's Basic Statistics module.
+//! Text-only FastQC 0.12.1 analysis, excluding k-mer and FAST5 support.
 
 use std::io::{self, BufRead};
+
+mod config;
+mod extended;
+mod overrepresented;
+mod positional;
+pub use config::AnalysisOptions;
+pub use positional::FastqcStatistics;
+
+#[derive(Clone, Copy, Default)]
+pub enum Grouping {
+    #[default]
+    Linear,
+    Ungrouped,
+    Exponential,
+}
 
 #[derive(Debug)]
 pub struct BasicStatistics {
@@ -21,16 +36,29 @@ fn invalid(message: impl Into<String>) -> io::Error {
 
 fn read_line(reader: &mut impl BufRead, line: &mut String) -> io::Result<bool> {
     line.clear();
-    if reader.read_line(line)? == 0 {
-        return Ok(false);
-    }
-    if line.ends_with('\n') {
-        line.pop();
-        if line.ends_with('\r') {
-            line.pop();
+    let mut bytes = Vec::new();
+    let mut read_any = false;
+    loop {
+        let buffer = reader.fill_buf()?;
+        if buffer.is_empty() {
+            break;
+        }
+        read_any = true;
+        let delimiter = buffer.iter().position(|byte| matches!(byte, b'\r' | b'\n'));
+        let length = delimiter.unwrap_or(buffer.len());
+        bytes.extend_from_slice(&buffer[..length]);
+        let terminator = delimiter.map(|position| buffer[position]);
+        reader.consume(length + usize::from(delimiter.is_some()));
+        if let Some(terminator) = terminator {
+            if terminator == b'\r' && reader.fill_buf()?.first() == Some(&b'\n') {
+                reader.consume(1);
+            }
+            break;
         }
     }
-    Ok(true)
+    *line = String::from_utf8(bytes)
+        .map_err(|error| invalid(format!("invalid UTF-8 input: {error}")))?;
+    Ok(read_any)
 }
 
 fn is_colorspace(sequence: &[u8]) -> bool {
@@ -75,7 +103,30 @@ fn decode_colorspace(sequence: &[u8]) -> io::Result<Vec<u8>> {
 
 impl BasicStatistics {
     /// Analyse four-line FASTQ records. With `casava`, reads marked `:Y:` are filtered.
-    pub fn from_fastq(mut reader: impl BufRead, filename: &str, casava: bool) -> io::Result<Self> {
+    pub fn from_fastq(reader: impl BufRead, filename: &str, casava: bool) -> io::Result<Self> {
+        Self::from_fastq_with(reader, filename, casava, |_, _, _| Ok(()))
+    }
+
+    fn from_fastq_with(
+        reader: impl BufRead,
+        filename: &str,
+        casava: bool,
+        accept: impl FnMut(&[u8], &[u8], &str) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        Self::from_fastqs_with(
+            [Ok((filename.to_owned(), reader))],
+            filename,
+            casava,
+            accept,
+        )
+    }
+
+    fn from_fastqs_with<R: BufRead>(
+        readers: impl IntoIterator<Item = io::Result<(String, R)>>,
+        filename: &str,
+        casava: bool,
+        mut accept: impl FnMut(&[u8], &[u8], &str) -> io::Result<()>,
+    ) -> io::Result<Self> {
         let mut stats = Self {
             filename: filename
                 .strip_prefix("stdin:")
@@ -94,70 +145,83 @@ impl BasicStatistics {
         let mut sequence = String::new();
         let mut plus = String::new();
         let mut quality = String::new();
-        loop {
+        let mut saw_record = false;
+        for reader in readers {
+            let (source_name, mut reader) = reader?;
+            let mut source_colorspace = None;
             loop {
-                if !read_line(&mut reader, &mut id)? {
-                    if stats.colorspace.is_none() {
-                        return Err(invalid("empty FASTQ input"));
+                loop {
+                    if !read_line(&mut reader, &mut id)? {
+                        break;
                     }
-                    return Ok(stats);
+                    if !id.is_empty() {
+                        break;
+                    }
                 }
-                if !id.is_empty() {
+                if id.is_empty() {
                     break;
                 }
-            }
-            if !id.starts_with('@') {
-                return Err(invalid("FASTQ ID line does not start with '@'"));
-            }
-            if !read_line(&mut reader, &mut sequence)?
-                || !read_line(&mut reader, &mut plus)?
-                || !read_line(&mut reader, &mut quality)?
-            {
-                return Err(invalid("truncated FASTQ record"));
-            }
-            if !plus.starts_with('+') {
-                return Err(invalid("FASTQ separator does not start with '+'"));
-            }
-            if !sequence.is_ascii() || !quality.is_ascii() {
-                return Err(invalid(
-                    "non-ASCII FASTQ sequence or quality is unsupported",
-                ));
-            }
-            let sequence = sequence.to_ascii_uppercase().into_bytes();
-            let colorspace = *stats
-                .colorspace
-                .get_or_insert_with(|| is_colorspace(&sequence));
-            let sequence = if colorspace {
-                decode_colorspace(&sequence)?
-            } else {
-                sequence
-            };
-            if casava && id.find(":Y:").is_some_and(|position| position > 0) {
-                stats.filtered += 1;
-                continue;
-            }
-            stats.count += 1;
-            stats.total_bases += sequence.len() as u64;
-            if stats.count == 1 {
-                stats.min_length = sequence.len();
-                stats.max_length = sequence.len();
-            } else {
-                stats.min_length = stats.min_length.min(sequence.len());
-                stats.max_length = stats.max_length.max(sequence.len());
-            }
-            for base in sequence {
-                match base {
-                    b'A' => stats.bases[0] += 1,
-                    b'C' => stats.bases[1] += 1,
-                    b'G' => stats.bases[2] += 1,
-                    b'T' => stats.bases[3] += 1,
-                    _ => {}
+                if !saw_record {
+                    stats.filename = source_name
+                        .strip_prefix("stdin:")
+                        .unwrap_or(&source_name)
+                        .to_owned();
+                    saw_record = true;
+                }
+                if !id.starts_with('@') {
+                    return Err(invalid("FASTQ ID line does not start with '@'"));
+                }
+                if !read_line(&mut reader, &mut sequence)?
+                    || !read_line(&mut reader, &mut plus)?
+                    || !read_line(&mut reader, &mut quality)?
+                {
+                    return Err(invalid("truncated FASTQ record"));
+                }
+                if !plus.starts_with('+') {
+                    return Err(invalid("FASTQ separator does not start with '+'"));
+                }
+                if !sequence.is_ascii() || !quality.is_ascii() {
+                    return Err(invalid(
+                        "non-ASCII FASTQ sequence or quality is unsupported",
+                    ));
+                }
+                let sequence = sequence.to_ascii_uppercase().into_bytes();
+                let colorspace = *source_colorspace.get_or_insert_with(|| is_colorspace(&sequence));
+                let sequence = if colorspace {
+                    decode_colorspace(&sequence)?
+                } else {
+                    sequence
+                };
+                if casava && id.find(":Y:").is_some_and(|position| position > 0) {
+                    stats.filtered += 1;
+                    continue;
+                }
+                stats.colorspace.get_or_insert(colorspace);
+                accept(&sequence, quality.as_bytes(), &id)?;
+                stats.count += 1;
+                stats.total_bases += sequence.len() as u64;
+                if stats.count == 1 {
+                    stats.min_length = sequence.len();
+                    stats.max_length = sequence.len();
+                } else {
+                    stats.min_length = stats.min_length.min(sequence.len());
+                    stats.max_length = stats.max_length.max(sequence.len());
+                }
+                for base in sequence {
+                    match base {
+                        b'A' => stats.bases[0] += 1,
+                        b'C' => stats.bases[1] += 1,
+                        b'G' => stats.bases[2] += 1,
+                        b'T' => stats.bases[3] += 1,
+                        _ => {}
+                    }
+                }
+                for byte in quality.bytes() {
+                    stats.lowest_quality = stats.lowest_quality.min(byte);
                 }
             }
-            for byte in quality.bytes() {
-                stats.lowest_quality = stats.lowest_quality.min(byte);
-            }
         }
+        Ok(stats)
     }
 
     /// Render the Basic Statistics section, not a complete FastQC report.
@@ -241,6 +305,40 @@ mod tests {
         }
         let stats = BasicStatistics::from_fastq(Cursor::new("@x\nA\n+\n \n"), "x", false).unwrap();
         assert!(stats.report().is_err());
+    }
+
+    #[test]
+    fn quality_percentiles_require_more_than_one_hundred_observations() {
+        for (reads, expected_status, expected_values) in [
+            (100, "pass", "1\t0.0\tNaN\tNaN\tNaN\tNaN\tNaN\n"),
+            (101, "fail", "1\t0.0\t0.0\t0.0\t0.0\t0.0\t0.0\n"),
+        ] {
+            let input = "@read\nA\n+\n!\n".repeat(reads);
+            let report = FastqcStatistics::from_fastq(Cursor::new(input), "x.fastq", false)
+                .unwrap()
+                .sections()
+                .unwrap()
+                .join("");
+            assert!(report.contains(&format!(">>Per base sequence quality\t{expected_status}\n")));
+            assert!(report.contains(expected_values));
+        }
+    }
+
+    #[test]
+    fn tile_rejects_invalid_quality_even_when_base_quality_is_disabled() {
+        let mut options = AnalysisOptions::default();
+        options
+            .set_limits("gc_sequence ignore 0\nquality_base ignore 1\nquality_sequence ignore 1\n")
+            .unwrap();
+        let input = Cursor::new(b"@instrument:run:1:2:3\nA\n+\n\x7f\n");
+        let report = FastqcStatistics::from_fastqs_with_options(
+            [Ok(("x.fastq".to_owned(), input))],
+            "x.fastq",
+            false,
+            options,
+        )
+        .unwrap();
+        assert!(report.sections().is_err());
     }
 
     #[test]

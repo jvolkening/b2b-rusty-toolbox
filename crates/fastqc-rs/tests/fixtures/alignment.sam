@@ -1,0 +1,5 @@
+@HD	VN:1.6	SO:unknown
+@SQ	SN:chr1	LN:1000
+instrument:1:flow:1:1101:10:20	0	chr1	1	60	4S16M	*	0	0	ACGTACGTACGTACGTACGT	!!!!!!!!!!!!!!!!!!!!
+instrument:1:flow:1:1102:10:20	16	chr1	1	60	16M4S	*	0	0	AAACAAACAAACAAACAAAC	IIIIIIIIIIIIIIIIIIII
+instrument:1:flow:1:1101:10:21	4	*	0	0	*	*	0	0	GGGGGGGGGGGGGGGGGGGG	####################

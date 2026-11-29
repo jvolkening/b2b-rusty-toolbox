@@ -1,9 +1,9 @@
 # Attribution and status
 
-This crate is an incomplete port of the Basic Statistics module of
+This crate is a text-only port of the default analysis modules of
 [FastQC](https://github.com/s-andrews/FastQC), version 0.12.1, by Simon
 Andrews and contributors. FastQC is licensed under GPL-3.0-or-later; this
 crate is distributed under the same license. See `LICENSE`.
 
-The crate is not yet a replacement for FastQC: it lacks the remaining
-analysis modules and most input formats and options.
+It includes FastQC's adapter, contaminant, and module limits data. K-mer
+analysis, FAST5 input, graphical reports, and ZIP output are not included.
