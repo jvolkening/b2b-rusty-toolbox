@@ -8,6 +8,16 @@ For now, consider this a personal Rust playground.
 
 ## Tools
 
+### `fastqc-rs` (incomplete)
+
+An experimental, incomplete Rust port of FastQC 0.12.1. It currently writes
+only the Basic Statistics section to stdout for a single uncompressed FASTQ
+file. It is **not a replacement for FastQC**: all other analysis modules,
+compressed and alignment inputs, full reports, and most options are missing.
+Use `fastqc-rs --help` for the supported interface.
+
+This crate is **GPL-3.0-or-later**; see [`crates/fastqc-rs/NOTICE.md`](crates/fastqc-rs/NOTICE.md).
+
 ### `n-every`
 
 Insert an `N` after every K bases in FASTA input. See `n-every --help`.
