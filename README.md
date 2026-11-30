@@ -32,6 +32,8 @@ porechop-rs --write_default_adapters adapters.json
 porechop-rs -i reads.fastq.gz -o trimmed.fastq.gz --adapter_file adapters.json
 ```
 
+For FASTQ output, `--barcode_quality_tags` adds SAM-style `Q5:f`/`M5:f` and `Q3:f`/`M3:f` tags to each read description when a barcode aligns at that end. The `Q` tags contain median Phred quality and the `M` tags contain mean Phred quality, calculated from the aligned barcode bases using FASTQ Phred+33 qualities. The 5/3 suffixes denote the start/end of the read; tags are omitted for ends without an aligned barcode. This option is not valid with FASTA output.
+
 The file replaces the defaults. Each adapter has a unique `name` and at least one of `start` and `end`, each containing a `name` and DNA `sequence` (A, C, G, T or N). Barcode set names start with `Barcode ` and include `(forward)` or `(reverse)`; both ends are required, and reverse barcode start names contain `_rev`. The `barcode_contexts` entries specify flanking sequences for the original full native and rapid barcode adapters; their expansion uses the original kit and barcode naming conventions.
 
 Middle-adapter searches use a four-exact-seed heuristic followed by Parasail alignment with default scoring and a middle identity threshold of at least 90%. The heuristic can miss adapters even above the threshold if all seeds are disrupted, and alignments near the threshold or split coordinates may differ from Porechop. Thresholds below 90%, custom scoring, and adapters shorter than nine bases use the original SeqAn alignment; adapter discovery and end trimming always use SeqAn. To avoid the heuristic, use a threshold below 90% or custom scoring.

@@ -14,6 +14,12 @@ pub enum Format {
     Fastq,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QualityStats {
+    pub median: f64,
+    pub mean: f64,
+}
+
 #[derive(Clone)]
 pub struct ReadRecord {
     pub name: String,
@@ -25,6 +31,8 @@ pub struct ReadRecord {
     pub end_trim: usize,
     pub middle: Vec<(usize, usize)>,
     pub barcode: String,
+    pub start_barcode_quality: Option<QualityStats>,
+    pub end_barcode_quality: Option<QualityStats>,
     pub start_hits: Vec<(String, crate::align::Alignment)>,
     pub end_hits: Vec<(String, crate::align::Alignment)>,
     pub middle_hits: Vec<(String, crate::align::Alignment)>,
@@ -56,6 +64,8 @@ impl ReadRecord {
             end_trim: 0,
             middle: Vec::new(),
             barcode: "none".into(),
+            start_barcode_quality: None,
+            end_barcode_quality: None,
             start_hits: Vec::new(),
             end_hits: Vec::new(),
             middle_hits: Vec::new(),
@@ -69,12 +79,30 @@ impl ReadRecord {
         &self.seq[self.start_trim.min(end)..end]
     }
 
+    pub fn quality_stats(&self, start: usize, end: usize) -> Option<QualityStats> {
+        let qualities = self.qual.get(start..end)?;
+        if qualities.is_empty() {
+            return None;
+        }
+        let mut scores: Vec<u8> = qualities.iter().map(|&q| q.saturating_sub(33)).collect();
+        scores.sort_unstable();
+        let mid = scores.len() / 2;
+        let median = if scores.len().is_multiple_of(2) {
+            (f64::from(scores[mid - 1]) + f64::from(scores[mid])) / 2.0
+        } else {
+            f64::from(scores[mid])
+        };
+        let mean = scores.iter().map(|&q| f64::from(q)).sum::<f64>() / scores.len() as f64;
+        Some(QualityStats { median, mean })
+    }
+
     fn render(
         &self,
         format: Format,
         min_size: usize,
         discard_middle: bool,
         untrimmed: bool,
+        barcode_quality_tags: bool,
     ) -> Vec<u8> {
         if !self.middle.is_empty() && discard_middle {
             return Vec::new();
@@ -113,13 +141,26 @@ impl ReadRecord {
         }
         let mut out = Vec::new();
         for (index, (a, b)) in ranges.into_iter().enumerate() {
-            let name = if self.middle.is_empty() {
+            let mut name = if self.middle.is_empty() {
                 self.name.clone()
             } else if let Some((first, rest)) = self.name.split_once(' ') {
                 format!("{first}_{} {rest}", index + 1)
             } else {
                 format!("{}_{}", self.name, index + 1)
             };
+            if format == Format::Fastq && barcode_quality_tags {
+                for (quality, median_tag, mean_tag) in [
+                    (self.start_barcode_quality, "Q5", "M5"),
+                    (self.end_barcode_quality, "Q3", "M3"),
+                ] {
+                    if let Some(quality) = quality {
+                        name.push_str(&format!(
+                            " {median_tag}:f:{:.2} {mean_tag}:f:{:.2}",
+                            quality.median, quality.mean
+                        ));
+                    }
+                }
+            }
             out.push(if format == Format::Fasta { b'>' } else { b'@' });
             out.extend_from_slice(name.as_bytes());
             out.push(b'\n');
@@ -337,6 +378,7 @@ pub struct OutputSettings<'a> {
     pub discard_middle: bool,
     pub untrimmed: bool,
     pub discard_unassigned: bool,
+    pub barcode_quality_tags: bool,
 }
 
 pub fn output(
@@ -352,6 +394,7 @@ pub fn output(
         discard_middle,
         untrimmed,
         discard_unassigned,
+        barcode_quality_tags,
     } = settings;
     let mut counts = BTreeMap::new();
     if let Some(dir) = barcode_dir {
@@ -361,7 +404,13 @@ pub fn output(
             if discard_unassigned && read.barcode == "none" {
                 continue;
             }
-            let result = read.render(format, min_size, discard_middle, untrimmed);
+            let result = read.render(
+                format,
+                min_size,
+                discard_middle,
+                untrimmed,
+                barcode_quality_tags,
+            );
             if result.is_empty() {
                 continue;
             }
@@ -396,7 +445,13 @@ pub fn output(
             Output::Stdout(BufWriter::new(io::stdout()))
         };
         for read in reads {
-            out.write_all(&read.render(format, min_size, discard_middle, false))?;
+            out.write_all(&read.render(
+                format,
+                min_size,
+                discard_middle,
+                false,
+                barcode_quality_tags,
+            ))?;
         }
         out.finish()?;
     }

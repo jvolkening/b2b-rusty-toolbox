@@ -28,6 +28,7 @@ impl Drop for TestDir {
             "result.fastq.gz",
             "adapters.json",
             "reads.fasta",
+            "reads.fastq",
             "bad.fastq",
             "BC01.fastq.gz",
             "BC02.fastq.gz",
@@ -167,6 +168,77 @@ fn exports_defaults_and_uses_a_custom_adapter() {
     ]);
     assert_success(&result);
     assert_eq!(result.stdout, format!(">read\n{payload}\n").as_bytes());
+}
+
+#[test]
+fn writes_barcode_median_and_mean_quality_tags() {
+    let dir = TestDir::new();
+    let config = dir.0.join("adapters.json");
+    let settings = serde_json::json!({
+        "version": 1,
+        "adapters": [{
+            "name": "Barcode 1 (forward)",
+            "start": {"name": "BC01", "sequence": "AACCGG"},
+            "end": {"name": "BC01_rev", "sequence": "TTGGCC"}
+        }],
+        "barcode_contexts": {
+            "native_start_prefix": "",
+            "native_start_suffix": "",
+            "native_end_prefix": "",
+            "native_end_suffix": "",
+            "rapid_old_prefix": "",
+            "rapid_new_prefix": "",
+            "rapid_suffix": ""
+        }
+    });
+    fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
+
+    let input = dir.0.join("reads.fastq");
+    let qualities = [
+        43, 53, 63, 73, 83, 93, 33, 33, 33, 33, 33, 43, 43, 53, 63, 73, 93,
+    ];
+    let qualities = qualities.into_iter().map(char::from).collect::<String>();
+    fs::write(
+        &input,
+        format!("@read description\nAACCGGAAAAATTGGCC\n+\n{qualities}\n"),
+    )
+    .unwrap();
+
+    let result = run(&[
+        "-i",
+        input.to_str().unwrap(),
+        "--adapter_file",
+        config.to_str().unwrap(),
+        "--barcode_quality_tags",
+        "--no_split",
+        "--end_size",
+        "17",
+        "--extra_end_trim",
+        "0",
+        "-t",
+        "1",
+        "-v",
+        "0",
+    ]);
+    assert_success(&result);
+    assert_eq!(
+        result.stdout,
+        b"@read description Q5:f:35.00 M5:f:35.00 Q3:f:25.00 M3:f:28.33\nAAAAA\n+\n!!!!!\n"
+    );
+
+    let fasta = run(&[
+        "-i",
+        input.to_str().unwrap(),
+        "--adapter_file",
+        config.to_str().unwrap(),
+        "--barcode_quality_tags",
+        "--format",
+        "fasta",
+        "-v",
+        "0",
+    ]);
+    assert!(!fasta.status.success());
+    assert!(String::from_utf8_lossy(&fasta.stderr).contains("requires FASTQ output"));
 }
 
 #[test]

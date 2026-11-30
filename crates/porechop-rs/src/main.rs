@@ -51,6 +51,9 @@ struct Args {
     /// Require matching barcodes at both ends
     #[arg(long = "require_two_barcodes")]
     require_two_barcodes: bool,
+    /// Add median and mean barcode quality SAM-style tags to FASTQ descriptions
+    #[arg(long = "barcode_quality_tags")]
+    barcode_quality_tags: bool,
     /// Bin reads without trimming them
     #[arg(long, requires = "barcode_dir")]
     untrimmed: bool,
@@ -193,6 +196,7 @@ fn run(args: Args) -> Result<()> {
         barcode_threshold: args.barcode_threshold,
         barcode_diff: args.barcode_diff,
         require_two_barcodes: args.require_two_barcodes,
+        barcode_quality_tags: args.barcode_quality_tags,
         scores,
     };
     let mut config = adapters::load(args.adapter_file.as_deref())?;
@@ -346,6 +350,9 @@ fn run(args: Args) -> Result<()> {
     } else {
         Format::Fastq
     };
+    if args.barcode_quality_tags && format != Format::Fastq {
+        bail!("--barcode_quality_tags requires FASTQ output");
+    }
     let gzip =
         output_format.ends_with(".gz") && (args.output.is_some() || args.barcode_dir.is_some());
     let dest = if args.barcode_dir.is_some() {
@@ -377,6 +384,7 @@ fn run(args: Args) -> Result<()> {
             discard_middle: args.discard_middle || args.barcode_dir.is_some(),
             untrimmed: args.untrimmed,
             discard_unassigned: args.discard_unassigned,
+            barcode_quality_tags: args.barcode_quality_tags,
         },
     )?;
     if let Some(dir) = &args.barcode_dir {

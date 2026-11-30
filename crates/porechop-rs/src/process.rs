@@ -1,6 +1,6 @@
 use crate::adapters::Adapter;
 use crate::align::{align, align_middle};
-use crate::reads::ReadRecord;
+use crate::reads::{QualityStats, ReadRecord};
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use std::collections::HashSet;
@@ -17,6 +17,7 @@ pub struct Settings {
     pub barcode_threshold: f64,
     pub barcode_diff: f64,
     pub require_two_barcodes: bool,
+    pub barcode_quality_tags: bool,
     pub scores: [i32; 4],
 }
 
@@ -132,6 +133,33 @@ fn update(scores: &mut Vec<(String, f64)>, name: String, score: f64) {
     }
 }
 
+fn quality_for_hit(
+    read: &ReadRecord,
+    offset: usize,
+    hit: crate::align::Alignment,
+) -> Option<QualityStats> {
+    if hit.start < 0 || hit.end <= hit.start {
+        return None;
+    }
+    let start = offset.checked_add(hit.start as usize)?;
+    let end = offset.checked_add(hit.end as usize)?;
+    read.quality_stats(start, end)
+}
+
+fn update_quality(
+    best: &mut Option<(f64, QualityStats)>,
+    score: f64,
+    quality: Option<QualityStats>,
+) {
+    if let Some(quality) = quality
+        && best
+            .as_ref()
+            .is_none_or(|(best_score, _)| score > *best_score)
+    {
+        *best = Some((score, quality));
+    }
+}
+
 fn call_barcode(
     read: &mut ReadRecord,
     mut start: Vec<(String, f64)>,
@@ -182,9 +210,12 @@ pub fn trim_ends(
 ) {
     reads.par_iter_mut().for_each(|read| {
         let start_seq = &read.seq[..read.seq.len().min(s.end_size)];
-        let end_seq = &read.seq[read.seq.len().saturating_sub(s.end_size)..];
+        let end_offset = read.seq.len().saturating_sub(s.end_size);
+        let end_seq = &read.seq[end_offset..];
         let mut start_scores = Vec::new();
         let mut end_scores = Vec::new();
+        let mut start_barcode_quality = None;
+        let mut end_barcode_quality = None;
         for adapter in adapters {
             if let Some(start) = &adapter.start {
                 let hit = align(start_seq, start.sequence.as_bytes(), &s.scores);
@@ -199,10 +230,18 @@ pub fn trim_ends(
                         read.start_hits.push((adapter.name.clone(), hit));
                     }
                 }
-                if orientation
-                    .is_some_and(|o| adapter.barcode() && adapter.barcode_direction() == o)
+                if adapter.barcode() && orientation.is_none_or(|o| adapter.barcode_direction() == o)
                 {
-                    update(&mut start_scores, adapter.barcode_name(), hit.full);
+                    if orientation.is_some() {
+                        update(&mut start_scores, adapter.barcode_name(), hit.full);
+                    }
+                    if s.barcode_quality_tags {
+                        update_quality(
+                            &mut start_barcode_quality,
+                            hit.full,
+                            quality_for_hit(read, 0, hit),
+                        );
+                    }
                 }
             }
             if let Some(end) = &adapter.end {
@@ -220,13 +259,23 @@ pub fn trim_ends(
                         read.end_hits.push((adapter.name.clone(), hit));
                     }
                 }
-                if orientation
-                    .is_some_and(|o| adapter.barcode() && adapter.barcode_direction() == o)
+                if adapter.barcode() && orientation.is_none_or(|o| adapter.barcode_direction() == o)
                 {
-                    update(&mut end_scores, adapter.barcode_name(), hit.full);
+                    if orientation.is_some() {
+                        update(&mut end_scores, adapter.barcode_name(), hit.full);
+                    }
+                    if s.barcode_quality_tags {
+                        update_quality(
+                            &mut end_barcode_quality,
+                            hit.full,
+                            quality_for_hit(read, end_offset, hit),
+                        );
+                    }
                 }
             }
         }
+        read.start_barcode_quality = start_barcode_quality.map(|(_, quality)| quality);
+        read.end_barcode_quality = end_barcode_quality.map(|(_, quality)| quality);
         if s.verbosity >= 2 && orientation.is_some() {
             read.start_scores = start_scores.clone();
             read.end_scores = end_scores.clone();
